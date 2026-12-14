@@ -86,6 +86,9 @@ func decodeJSONObject(data []byte) (map[string]json.RawMessage, error) {
 		if err := dec.Decode(&val); err != nil {
 			return nil, ErrInvalidJSON
 		}
+		if err := validateUniqueJSONKeys(val); err != nil {
+			return nil, ErrInvalidJSON
+		}
 		obj[key] = val
 	}
 
@@ -100,6 +103,83 @@ func decodeJSONObject(data []byte) (map[string]json.RawMessage, error) {
 		return nil, ErrInvalidJSON
 	}
 	return obj, nil
+}
+
+// validateUniqueJSONKeys recursively validates that every JSON object inside
+// raw (including nested objects and objects inside arrays) has unique member
+// names after JSON string unescaping.
+func validateUniqueJSONKeys(raw json.RawMessage) error {
+	trimmed := trimJSONSpace(raw)
+	if len(trimmed) == 0 {
+		return ErrInvalidJSON
+	}
+	if trimmed[0] != '{' && trimmed[0] != '[' {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	if err := validateUniqueJSONValue(dec); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return ErrInvalidJSON
+	}
+	return nil
+}
+
+func validateUniqueJSONValue(dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return ErrInvalidJSON
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delim {
+	case '{':
+		seen := make(map[string]struct{})
+		for dec.More() {
+			keyTok, err := dec.Token()
+			if err != nil {
+				return ErrInvalidJSON
+			}
+			key, ok := keyTok.(string)
+			if !ok {
+				return ErrInvalidJSON
+			}
+			if _, dup := seen[key]; dup {
+				return ErrInvalidJSON
+			}
+			seen[key] = struct{}{}
+			if err := validateUniqueJSONValue(dec); err != nil {
+				return err
+			}
+		}
+		endTok, err := dec.Token()
+		if err != nil {
+			return ErrInvalidJSON
+		}
+		if endDelim, ok := endTok.(json.Delim); !ok || endDelim != '}' {
+			return ErrInvalidJSON
+		}
+		return nil
+	case '[':
+		for dec.More() {
+			if err := validateUniqueJSONValue(dec); err != nil {
+				return err
+			}
+		}
+		endTok, err := dec.Token()
+		if err != nil {
+			return ErrInvalidJSON
+		}
+		if endDelim, ok := endTok.(json.Delim); !ok || endDelim != ']' {
+			return ErrInvalidJSON
+		}
+		return nil
+	default:
+		return ErrInvalidJSON
+	}
 }
 
 // hasUnpairedSurrogateEscape scans valid JSON bytes for string literals

@@ -25,12 +25,10 @@ func ExampleNew() {
 	checkoutReq := polar.NewSingleProductCheckoutRequest("product-example").
 		WithSuccessURL("https://example.test/success?checkout_id={CHECKOUT_ID}")
 
-	requireAuth := web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
-		// Replace with your application's authentication and authorization middleware.
-		if r.Header.Get("X-Authenticated-User") == "" {
-			return web.NoContent().WithStatus(http.StatusUnauthorized)
-		}
-		return next(r)
+	// Replace with your application's authentication and authorization middleware
+	// (for example, a server-verified session check). This placeholder fails closed.
+	requireAuth := web.MiddlewareFunc(func(*web.Request, web.Next) *web.Response {
+		return web.NoContent().WithStatus(http.StatusUnauthorized)
 	})
 
 	_ = laravel.Options{

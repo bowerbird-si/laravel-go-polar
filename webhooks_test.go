@@ -491,18 +491,26 @@ func TestRustGoldenCorpusCompatibility(t *testing.T) {
 		t.Errorf("unknown event with array data failed: %v", err)
 	}
 
-	// Duplicate JSON members (literal and Unicode-escaped) are rejected.
+	// Duplicate JSON members (literal and Unicode-escaped) are rejected
+	// recursively across envelopes, nested data, metadata, and objects in arrays.
 	duplicateInputs := [][]byte{
 		[]byte(`{"type":"checkout.created","type":"subscription.active","data":{"id":"sub-1"}}`),
 		[]byte(`{"\u0074ype":"checkout.created","type":"subscription.active","data":{"id":"sub-1"}}`),
 		[]byte(`{"type":"subscription.active","data":{"id":"sub-1"},"data":{"id":"sub-2"}}`),
+		[]byte(`{"type":"checkout.created","data":{"id":"c-1","id":"c-2"}}`),
+		[]byte(`{"type":"subscription.updated","data":{"id":"sub-1","metadata":{"user_id":"u1","\u0075ser_id":"u2"}}}`),
+		[]byte(`{"type":"checkout.created","data":{"items":[{"id":"1","id":"2"}]}}`),
+		[]byte(`{"type":"checkout.created","data":{"items":[{"nested":{"\u0061":1,"a":2}}]}}`),
 	}
 	for _, raw := range duplicateInputs {
 		if _, err := polar.ParseWebhookEvent(raw); !errors.Is(err, polar.ErrInvalidJSON) {
 			t.Errorf("duplicate envelope %s err = %v, want ErrInvalidJSON", raw, err)
 		}
 	}
-	dupSub := mustEvent(t, "subscription.active", json.RawMessage(`{"id":"sub-1","id":"sub-2"}`))
+	dupSub := &polar.WebhookEvent{
+		Type: "subscription.active",
+		Data: json.RawMessage(`{"id":"sub-1","id":"sub-2"}`),
+	}
 	if _, err := dupSub.AsSubscription(); !errors.Is(err, polar.ErrInvalidJSON) {
 		t.Errorf("duplicate subscription field err = %v, want ErrInvalidJSON", err)
 	}
