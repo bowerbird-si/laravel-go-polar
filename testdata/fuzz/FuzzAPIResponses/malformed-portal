@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"id\":\"session-example\",\"customer_id\":\"customer-example\",\"token\":null,\"customer_portal_url\":[]}")

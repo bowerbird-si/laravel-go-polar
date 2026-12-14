@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"id\":\"checkout-example\",\"status\":\"open\",\"url\":\"https://example.test/checkout\",\"amount\":9223372036854775808}")

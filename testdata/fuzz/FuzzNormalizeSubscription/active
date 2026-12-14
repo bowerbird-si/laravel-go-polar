@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"type\":\"subscription.active\",\"data\":{\"id\":\"subscription-example\",\"status\":\"unpaid\",\"product_id\":\"product-example\",\"customer\":{\"external_id\":\"customer-example\"}}}")
