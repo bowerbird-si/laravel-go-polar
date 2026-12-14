@@ -55,7 +55,7 @@ if err != nil {
 
 ## Verify webhooks in Laravel for Go
 
-Mount webhook routes on `Routes.Bare` or `Routes.API` so CSRF middleware does not reject external deliveries, and attach `laravelpolar.New(verifier)` before any route middleware that reads or parses the body.
+Mount webhook routes on `Routes.Bare` or `Routes.API` so CSRF middleware does not reject external deliveries, and attach `laravelpolar.New(verifier)` before any route middleware that reads or parses the body. Mount user-initiated billing routes such as `/checkout` on `Routes.Web` behind your application's authentication and authorization middleware.
 
 ```go
 laravel.Options{
@@ -78,8 +78,8 @@ laravel.Options{
 				_, _ = id, event
 				return web.NoContent()
 			}).Middleware(laravelpolar.New(verifier))
-
-			// Mount checkout routes behind your application's authentication and authorization.
+		},
+		Web: func(route *routing.Router, _ *config.Config) {
 			route.Post("/checkout", func(r *web.Request) *web.Response {
 				session, err := client.CreateCheckoutSession(r.Context(), checkoutReq)
 				if err != nil {
@@ -90,7 +90,7 @@ laravel.Options{
 					return web.NoContent().WithStatus(http.StatusBadGateway)
 				}
 				return resp
-			})
+			}).Middleware(requireAuth)
 		},
 	},
 }

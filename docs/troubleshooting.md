@@ -14,7 +14,7 @@ The default freshness window is 300 seconds inclusive in either direction. Synch
 
 ## `polar.ErrAPIStatus` on a 3xx redirect
 
-`polar.Client` disables HTTP redirects (`http.ErrUseLastResponse`) so your `Authorization: Bearer` token is never forwarded to another origin. Check that your base URL points directly to `https://api.polar.sh` (Production) or `https://sandbox-api.polar.sh` (Sandbox) without a redirecting path.
+`polar.Client` executes requests over `http.Transport` without following HTTP redirects so your `Authorization: Bearer` token is never forwarded to another origin and every 3xx response reports `*polar.APIStatusError`. Check that your base URL points directly to `https://api.polar.sh` (Production) or `https://sandbox-api.polar.sh` (Sandbox) without a redirecting path.
 
 ## `polar.ErrInvalidURL` when configuring `WithBaseURL`
 

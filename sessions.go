@@ -94,28 +94,31 @@ func (v *MetadataValue) UnmarshalJSON(data []byte) error {
 	if !utf8.Valid(data) {
 		return ErrInvalidJSON
 	}
-	trimmed := bytes.TrimSpace(data)
+	trimmed := trimJSONSpace(data)
 	if len(trimmed) == 0 {
 		return ErrInvalidJSON
 	}
 	switch {
 	case trimmed[0] == '"':
+		if hasUnpairedSurrogateEscape(trimmed) {
+			return ErrInvalidJSON
+		}
 		var s string
-		if err := json.Unmarshal(trimmed, &s); err != nil {
+		if err := decodeStrictJSON(trimmed, &s); err != nil {
 			return ErrInvalidJSON
 		}
 		*v = MetadataString(s)
 		return nil
 	case bytes.Equal(trimmed, []byte("true")) || bytes.Equal(trimmed, []byte("false")):
 		var b bool
-		if err := json.Unmarshal(trimmed, &b); err != nil {
+		if err := decodeStrictJSON(trimmed, &b); err != nil {
 			return ErrInvalidJSON
 		}
 		*v = MetadataBool(b)
 		return nil
 	case trimmed[0] == '-' || (trimmed[0] >= '0' && trimmed[0] <= '9'):
 		var n int64
-		if err := json.Unmarshal(trimmed, &n); err != nil {
+		if err := decodeStrictJSON(trimmed, &n); err != nil {
 			return ErrInvalidJSON
 		}
 		*v = MetadataInt(n)
@@ -294,34 +297,65 @@ func (r *CreateCheckoutRequest) validate() error {
 
 // CheckoutSession is a checkout session returned by Polar.
 //
-// Sensitive fields (URL, ClientSecret) are omitted from [CheckoutSession.String],
-// [CheckoutSession.GoString], [CheckoutSession.Format], and
-// [CheckoutSession.LogValue] for both values and pointers.
+// Sensitive fields (the hosted checkout URL and client secret) are stored
+// behind an unexported closure accessed via [CheckoutSession.URL] and
+// [CheckoutSession.ClientSecret], so direct or nested fmt formatting,
+// diagnostic verbs, encoding/json serialization, and slog JSON/text handlers
+// never leak them.
 type CheckoutSession struct {
 	// ID is the Polar checkout session ID.
 	ID string `json:"id"`
-	// URL is the hosted checkout URL.
-	URL string `json:"url"`
-	// ClientSecret is the credential used to update or complete this checkout.
-	ClientSecret *string `json:"client_secret"`
 	// Status is the status reported by Polar.
 	Status string `json:"status"`
 	// CustomerID is the Polar customer ID, when associated.
-	CustomerID *string `json:"customer_id"`
+	CustomerID *string `json:"customer_id,omitempty"`
 	// ExternalCustomerID is the customer ID used by your application.
-	ExternalCustomerID *string `json:"external_customer_id"`
+	ExternalCustomerID *string `json:"external_customer_id,omitempty"`
 	// SuccessURL is the configured post-payment URL.
-	SuccessURL *string `json:"success_url"`
+	SuccessURL *string `json:"success_url,omitempty"`
 	// ExpiresAt is the expiration timestamp returned by Polar.
-	ExpiresAt *string `json:"expires_at"`
+	ExpiresAt *string `json:"expires_at,omitempty"`
 	// Amount is the amount before discounts and taxes, in minor currency units.
-	Amount *int64 `json:"amount"`
+	Amount *int64 `json:"amount,omitempty"`
 	// Currency is the currency code reported by Polar.
-	Currency *string `json:"currency"`
+	Currency    *string `json:"currency,omitempty"`
+	credentials func() (string, *string)
+}
+
+// NewCheckoutSession constructs a [CheckoutSession] with redacted URL storage,
+// primarily for tests and custom callers.
+func NewCheckoutSession(id, status, hostedURL string) *CheckoutSession {
+	return &CheckoutSession{
+		ID:          id,
+		Status:      status,
+		credentials: func() (string, *string) { return hostedURL, nil },
+	}
+}
+
+// URL returns the hosted checkout URL.
+func (s *CheckoutSession) URL() string {
+	if s == nil || s.credentials == nil {
+		return ""
+	}
+	u, _ := s.credentials()
+	return u
+}
+
+// ClientSecret returns the checkout client secret and reports whether Polar
+// supplied one.
+func (s *CheckoutSession) ClientSecret() (string, bool) {
+	if s == nil || s.credentials == nil {
+		return "", false
+	}
+	_, secret := s.credentials()
+	if secret == nil {
+		return "", false
+	}
+	return *secret, true
 }
 
 // UnmarshalJSON decodes a Polar checkout session and enforces required string
-// fields (id, url, status).
+// fields (id, url, status) without duplicate JSON keys.
 func (s *CheckoutSession) UnmarshalJSON(data []byte) error {
 	obj, err := decodeJSONObject(data)
 	if err != nil {
@@ -367,10 +401,9 @@ func (s *CheckoutSession) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return err
 	}
+	storedSecret := cloneStringPtr(clientSecret)
 	*s = CheckoutSession{
 		ID:                 id,
-		URL:                u,
-		ClientSecret:       clientSecret,
 		Status:             status,
 		CustomerID:         customerID,
 		ExternalCustomerID: externalCustomerID,
@@ -378,6 +411,7 @@ func (s *CheckoutSession) UnmarshalJSON(data []byte) error {
 		ExpiresAt:          expiresAt,
 		Amount:             amount,
 		Currency:           currency,
+		credentials:        func() (string, *string) { return u, storedSecret },
 	}
 	return nil
 }
@@ -388,7 +422,7 @@ func (s *CheckoutSession) RedirectURL() (string, error) {
 	if s == nil {
 		return "", &FieldError{Field: "url", Err: ErrInvalidURL}
 	}
-	return parseHTTPSRedirectURL(s.URL, "url")
+	return parseHTTPSRedirectURL(s.URL(), "url")
 }
 
 // String formats s without exposing sensitive fields.
@@ -511,25 +545,51 @@ func (r *CreateCustomerSessionRequest) validate() error {
 
 // CustomerSession is a customer portal session returned by Polar.
 //
-// Sensitive fields (Token, CustomerPortalURL, CustomerID) are omitted from
-// [CustomerSession.String], [CustomerSession.GoString],
-// [CustomerSession.Format], and [CustomerSession.LogValue] for both values and
-// pointers.
+// Sensitive fields (the session token and pre-authenticated portal URL) are
+// stored behind an unexported closure accessed via [CustomerSession.Token] and
+// [CustomerSession.CustomerPortalURL], so direct or nested fmt formatting,
+// diagnostic verbs, encoding/json serialization, and slog JSON/text handlers
+// never leak them.
 type CustomerSession struct {
 	// ID is the Polar customer session ID.
 	ID string `json:"id"`
-	// Token is the authentication credential for the session.
-	Token string `json:"token"`
 	// ExpiresAt is the expiration timestamp returned by Polar.
-	ExpiresAt *string `json:"expires_at"`
-	// CustomerPortalURL grants pre-authenticated access to the customer portal.
-	CustomerPortalURL string `json:"customer_portal_url"`
+	ExpiresAt *string `json:"expires_at,omitempty"`
 	// CustomerID is the Polar customer ID.
-	CustomerID string `json:"customer_id"`
+	CustomerID  string `json:"customer_id"`
+	credentials func() (string, string)
+}
+
+// NewCustomerSession constructs a [CustomerSession] with redacted credential
+// storage, primarily for tests and custom callers.
+func NewCustomerSession(id, customerID, token, customerPortalURL string) *CustomerSession {
+	return &CustomerSession{
+		ID:          id,
+		CustomerID:  customerID,
+		credentials: func() (string, string) { return token, customerPortalURL },
+	}
+}
+
+// Token returns the customer portal session authentication token.
+func (s *CustomerSession) Token() string {
+	if s == nil || s.credentials == nil {
+		return ""
+	}
+	token, _ := s.credentials()
+	return token
+}
+
+// CustomerPortalURL returns the pre-authenticated customer portal URL.
+func (s *CustomerSession) CustomerPortalURL() string {
+	if s == nil || s.credentials == nil {
+		return ""
+	}
+	_, portalURL := s.credentials()
+	return portalURL
 }
 
 // UnmarshalJSON decodes a Polar customer session and enforces required string
-// fields (id, token, customer_portal_url, customer_id).
+// fields (id, token, customer_portal_url, customer_id) without duplicate JSON keys.
 func (s *CustomerSession) UnmarshalJSON(data []byte) error {
 	obj, err := decodeJSONObject(data)
 	if err != nil {
@@ -556,11 +616,10 @@ func (s *CustomerSession) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*s = CustomerSession{
-		ID:                id,
-		Token:             token,
-		ExpiresAt:         expiresAt,
-		CustomerPortalURL: portalURL,
-		CustomerID:        customerID,
+		ID:          id,
+		ExpiresAt:   expiresAt,
+		CustomerID:  customerID,
+		credentials: func() (string, string) { return token, portalURL },
 	}
 	return nil
 }
@@ -571,7 +630,7 @@ func (s *CustomerSession) RedirectURL() (string, error) {
 	if s == nil {
 		return "", &FieldError{Field: "customer_portal_url", Err: ErrInvalidURL}
 	}
-	return parseHTTPSRedirectURL(s.CustomerPortalURL, "customer_portal_url")
+	return parseHTTPSRedirectURL(s.CustomerPortalURL(), "customer_portal_url")
 }
 
 // String formats s without exposing sensitive token or portal URL fields.

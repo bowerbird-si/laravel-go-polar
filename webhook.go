@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/bowerbird-si/laravel-go-webhooks"
 )
@@ -34,9 +35,12 @@ func NewWebhookVerifierFromStandardSecret(secret string) (*WebhookVerifier, erro
 }
 
 // NewWebhookVerifierFromLegacyUTF8Secret configures an endpoint using a
-// nonempty legacy Polar signing secret verbatim as its UTF-8 bytes (including
-// any whsec_ prefix).
+// nonempty valid UTF-8 legacy Polar signing secret verbatim as its UTF-8 bytes
+// (including any whsec_ prefix).
 func NewWebhookVerifierFromLegacyUTF8Secret(secret string) (*WebhookVerifier, error) {
+	if !utf8.ValidString(secret) {
+		return nil, fmt.Errorf("%w: %w", ErrWebhook, webhooks.ErrInvalidSecret)
+	}
 	v, err := webhooks.NewFromRawKey([]byte(secret))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrWebhook, err)
@@ -102,13 +106,13 @@ func (v *WebhookVerifier) VerifyAndParse(id, timestamp, signatures string, body 
 	return ParseWebhookEvent(body)
 }
 
-// StandardVerifier returns the underlying immutable [webhooks.Verifier] for use
-// with Standard Webhooks integrations.
+// StandardVerifier returns an independent copy of the underlying
+// [webhooks.Verifier] for use with Standard Webhooks integrations.
 func (v *WebhookVerifier) StandardVerifier() *webhooks.Verifier {
-	if v == nil {
+	if v == nil || v.standard == nil {
 		return nil
 	}
-	return v.standard
+	return v.standard.WithToleranceSecs(v.standard.ToleranceSecs())
 }
 
 // String formats v without exposing secret key material.

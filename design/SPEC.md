@@ -57,12 +57,12 @@ It is split into two packages in one Go module:
 
 ## Behaviour at the edges
 
-- **Redirects:** `Client` disables HTTP redirects (`http.ErrUseLastResponse`); any 3xx response fails as `*APIStatusError` (`errors.Is(err, ErrAPIStatus)`) without contacting the redirect target.
-- **Response streaming cap:** successful responses are read chunk-by-chunk up to `maxResponseBytes` inclusive; oversized chunked streams return `*ResponseTooLargeError` (`errors.Is(err, ErrResponseTooLarge)`) before EOF.
-- **Strict JSON and UTF-8:** decoders reject invalid UTF-8, trailing JSON tokens, missing required fields, non-object envelopes, case-mismatched keys, and `int64` overflows with `ErrInvalidJSON`.
+- **Redirects:** `Client` executes requests directly over `http.Transport` without following redirects; every 3xx response (including responses with malformed `Location` headers) fails as `*APIStatusError` (`errors.Is(err, ErrAPIStatus)`) without contacting any redirect target.
+- **Response streaming cap:** successful responses are read chunk-by-chunk up to `maxResponseBytes` inclusive (capped at `math.MaxInt` on 32-bit platforms); oversized chunked streams return `*ResponseTooLargeError` (`errors.Is(err, ErrResponseTooLarge)`) before EOF.
+- **Strict JSON and UTF-8:** decoders reject invalid UTF-8, non-JSON Unicode whitespace, unpaired UTF-16 surrogate escapes, trailing JSON tokens, duplicate object members (including Unicode-escaped duplicates), missing required fields, non-object envelopes, and `int64` overflows with `ErrInvalidJSON`. Recognized field names are matched case-sensitively, and distinct unknown fields are ignored.
 - **Nil and zero values:** nil/zero `*Client` returns `ErrClientSetup`; nil/zero `*WebhookVerifier` returns `ErrWebhook` wrapping `webhooks.ErrInvalidSecret`; nil/zero `*laravelpolar.VerifyWebhook`, nil verifier, or negative body cap fails closed with `500 Internal Server Error`.
-- **Concurrency:** `Client`, `WebhookVerifier`, `CreateCheckoutRequest`, `CreateCustomerSessionRequest`, `ProductTierMap`, and `laravelpolar.VerifyWebhook` are immutable after construction (all `With*` methods return copies) and safe for concurrent use.
-- **Redaction:** `Client`, `CheckoutSession`, `CustomerSession`, `WebhookVerifier`, and `laravelpolar.VerifyWebhook` omit secrets and sensitive URLs in `String`, `GoString`, `Format`, and `LogValue` for both values and pointers. `Client` stores the Bearer header behind an unexported pointer.
+- **Concurrency:** `Client`, `WebhookVerifier`, `CreateCheckoutRequest`, `CreateCustomerSessionRequest`, `ProductTierMap`, and `laravelpolar.VerifyWebhook` are immutable after construction (all `With*` methods and `StandardVerifier()` return independent copies) and safe for concurrent use.
+- **Redaction:** `Client`, `CheckoutSession`, and `CustomerSession` store credentials behind unexported closures (and `WebhookVerifier` / `laravelpolar.VerifyWebhook` delegate key storage to `webhooks.Verifier`), omitting them in `String`, `GoString`, `Format`, `LogValue`, and `encoding/json` serialization for both direct and nested values/pointers.
 
 ## Out of scope
 

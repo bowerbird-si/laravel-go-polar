@@ -125,3 +125,55 @@ func FuzzAPIResponses(f *testing.F) {
 		}
 	})
 }
+
+func FuzzMetadataValue(f *testing.F) {
+	seeds := [][]byte{
+		[]byte(`"example"`),
+		[]byte(`true`),
+		[]byte(`false`),
+		[]byte(`0`),
+		[]byte(`-9223372036854775808`),
+		[]byte(`9223372036854775807`),
+		[]byte(`9223372036854775808`),
+		[]byte(`12.5`),
+		[]byte(`null`),
+		[]byte(`[]`),
+		[]byte(`{}`),
+		[]byte(`"\uD800"`),
+		[]byte(`"\uD83D\uDE00"`),
+		[]byte("\"\xff\""),
+		[]byte(`"ok" trailing`),
+	}
+	for _, seed := range seeds {
+		f.Add(seed)
+	}
+
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		var mv polar.MetadataValue
+		err := mv.UnmarshalJSON(raw)
+		if err != nil {
+			if !errors.Is(err, polar.ErrInvalidJSON) {
+				t.Fatalf("unexpected MetadataValue.UnmarshalJSON error %v", err)
+			}
+			var viaJSON polar.MetadataValue
+			if jsonErr := json.Unmarshal(raw, &viaJSON); jsonErr == nil {
+				t.Fatalf("json.Unmarshal accepted %q rejected by UnmarshalJSON", raw)
+			}
+			return
+		}
+		if !mv.Valid() {
+			t.Fatalf("accepted MetadataValue is not Valid() for %q", raw)
+		}
+		encoded, err := json.Marshal(mv)
+		if err != nil {
+			t.Fatalf("Marshal valid MetadataValue failed: %v", err)
+		}
+		var roundTrip polar.MetadataValue
+		if err := json.Unmarshal(encoded, &roundTrip); err != nil {
+			t.Fatalf("round-trip Unmarshal(%s) failed: %v", encoded, err)
+		}
+		if roundTrip != mv {
+			t.Fatalf("round-trip mismatch: got %+v, want %+v", roundTrip, mv)
+		}
+	})
+}

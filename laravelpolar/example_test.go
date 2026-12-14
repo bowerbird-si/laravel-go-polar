@@ -25,6 +25,14 @@ func ExampleNew() {
 	checkoutReq := polar.NewSingleProductCheckoutRequest("product-example").
 		WithSuccessURL("https://example.test/success?checkout_id={CHECKOUT_ID}")
 
+	requireAuth := web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
+		// Replace with your application's authentication and authorization middleware.
+		if r.Header.Get("X-Authenticated-User") == "" {
+			return web.NoContent().WithStatus(http.StatusUnauthorized)
+		}
+		return next(r)
+	})
+
 	_ = laravel.Options{
 		Routes: laravel.Routes{
 			Bare: func(route *routing.Router, _ *config.Config) {
@@ -45,8 +53,8 @@ func ExampleNew() {
 					_, _ = id, event
 					return web.NoContent()
 				}).Middleware(laravelpolar.New(verifier))
-
-				// Mount checkout routes behind your application's authentication and authorization.
+			},
+			Web: func(route *routing.Router, _ *config.Config) {
 				route.Post("/checkout", func(r *web.Request) *web.Response {
 					session, err := client.CreateCheckoutSession(r.Context(), checkoutReq)
 					if err != nil {
@@ -57,7 +65,7 @@ func ExampleNew() {
 						return web.NoContent().WithStatus(http.StatusBadGateway)
 					}
 					return resp
-				})
+				}).Middleware(requireAuth)
 			},
 		},
 	}

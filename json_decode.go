@@ -4,14 +4,36 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"strconv"
 	"unicode/utf8"
 )
+
+// trimJSONSpace removes only RFC 8259 JSON whitespace (space, tab, CR, LF).
+func trimJSONSpace(b []byte) []byte {
+	start := 0
+	for start < len(b) && isJSONSpace(b[start]) {
+		start++
+	}
+	end := len(b)
+	for end > start && isJSONSpace(b[end-1]) {
+		end--
+	}
+	return b[start:end]
+}
+
+func isJSONSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\r' || c == '\n'
+}
 
 func decodeStrictJSON(body []byte, dst any) error {
 	if !utf8.Valid(body) {
 		return ErrInvalidJSON
 	}
-	dec := json.NewDecoder(bytes.NewReader(body))
+	trimmed := trimJSONSpace(body)
+	if len(trimmed) == 0 {
+		return ErrInvalidJSON
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	if err := dec.Decode(dst); err != nil {
 		return ErrInvalidJSON
 	}
@@ -22,23 +44,127 @@ func decodeStrictJSON(body []byte, dst any) error {
 	return nil
 }
 
+// decodeJSONObject parses a single RFC 8259 JSON object from data, rejecting
+// invalid UTF-8, non-JSON whitespace, trailing tokens, unpaired surrogate
+// escapes in keys, and duplicate member names (including Unicode-escaped
+// duplicates). Unknown distinct member names are preserved in the returned map.
 func decodeJSONObject(data []byte) (map[string]json.RawMessage, error) {
 	if !utf8.Valid(data) {
 		return nil, ErrInvalidJSON
 	}
-	trimmed := bytes.TrimSpace(data)
+	trimmed := trimJSONSpace(data)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return nil, ErrInvalidJSON
 	}
-	var obj map[string]json.RawMessage
-	if err := decodeStrictJSON(trimmed, &obj); err != nil || obj == nil {
+	if hasUnpairedSurrogateEscape(trimmed) {
+		return nil, ErrInvalidJSON
+	}
+
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, ErrInvalidJSON
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return nil, ErrInvalidJSON
+	}
+
+	obj := make(map[string]json.RawMessage)
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return nil, ErrInvalidJSON
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return nil, ErrInvalidJSON
+		}
+		if _, dup := obj[key]; dup {
+			return nil, ErrInvalidJSON
+		}
+		var val json.RawMessage
+		if err := dec.Decode(&val); err != nil {
+			return nil, ErrInvalidJSON
+		}
+		obj[key] = val
+	}
+
+	endTok, err := dec.Token()
+	if err != nil {
+		return nil, ErrInvalidJSON
+	}
+	if delim, ok := endTok.(json.Delim); !ok || delim != '}' {
+		return nil, ErrInvalidJSON
+	}
+	if _, err := dec.Token(); err != io.EOF {
 		return nil, ErrInvalidJSON
 	}
 	return obj, nil
 }
 
+// hasUnpairedSurrogateEscape scans valid JSON bytes for string literals
+// containing an unpaired \uD800-\uDFFF UTF-16 surrogate escape.
+func hasUnpairedSurrogateEscape(data []byte) bool {
+	inString := false
+	for i := 0; i < len(data); i++ {
+		b := data[i]
+		if !inString {
+			if b == '"' {
+				inString = true
+			}
+			continue
+		}
+		if b == '"' {
+			inString = false
+			continue
+		}
+		if b != '\\' {
+			continue
+		}
+		if i+1 >= len(data) {
+			return false // truncated; decoder will reject
+		}
+		esc := data[i+1]
+		if esc != 'u' {
+			i++
+			continue
+		}
+		if i+6 > len(data) {
+			return false // truncated; decoder will reject
+		}
+		code, ok := parseHex4(data[i+2 : i+6])
+		if !ok {
+			return false // invalid hex; decoder will reject
+		}
+		i += 5
+		if code >= 0xDC00 && code <= 0xDFFF {
+			return true // lone low surrogate
+		}
+		if code >= 0xD800 && code <= 0xDBFF {
+			// High surrogate must be followed immediately by \uDC00..\uDFFF.
+			if i+6 >= len(data) || data[i+1] != '\\' || data[i+2] != 'u' {
+				return true
+			}
+			low, ok := parseHex4(data[i+3 : i+7])
+			if !ok || low < 0xDC00 || low > 0xDFFF {
+				return true
+			}
+			i += 6
+		}
+	}
+	return false
+}
+
+func parseHex4(b []byte) (uint16, bool) {
+	v, err := strconv.ParseUint(string(b), 16, 16)
+	if err != nil {
+		return 0, false
+	}
+	return uint16(v), true
+}
+
 func isJSONNull(raw json.RawMessage) bool {
-	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
+	return bytes.Equal(trimJSONSpace(raw), []byte("null"))
 }
 
 func decodeRequiredString(obj map[string]json.RawMessage, key string) (string, error) {
@@ -46,8 +172,8 @@ func decodeRequiredString(obj map[string]json.RawMessage, key string) (string, e
 	if !ok {
 		return "", ErrInvalidJSON
 	}
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || trimmed[0] != '"' {
+	trimmed := trimJSONSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '"' || hasUnpairedSurrogateEscape(trimmed) {
 		return "", ErrInvalidJSON
 	}
 	var s string
@@ -62,8 +188,8 @@ func decodeOptionalString(obj map[string]json.RawMessage, key string) (*string, 
 	if !ok || isJSONNull(raw) {
 		return nil, nil
 	}
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || trimmed[0] != '"' {
+	trimmed := trimJSONSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '"' || hasUnpairedSurrogateEscape(trimmed) {
 		return nil, ErrInvalidJSON
 	}
 	var s string
@@ -78,7 +204,7 @@ func decodeOptionalInt64(obj map[string]json.RawMessage, key string) (*int64, er
 	if !ok || isJSONNull(raw) {
 		return nil, nil
 	}
-	trimmed := bytes.TrimSpace(raw)
+	trimmed := trimJSONSpace(raw)
 	if len(trimmed) == 0 || (trimmed[0] != '-' && (trimmed[0] < '0' || trimmed[0] > '9')) {
 		return nil, ErrInvalidJSON
 	}
@@ -94,7 +220,7 @@ func decodeOptionalBool(obj map[string]json.RawMessage, key string) (*bool, erro
 	if !ok || isJSONNull(raw) {
 		return nil, nil
 	}
-	trimmed := bytes.TrimSpace(raw)
+	trimmed := trimJSONSpace(raw)
 	if !bytes.Equal(trimmed, []byte("true")) && !bytes.Equal(trimmed, []byte("false")) {
 		return nil, ErrInvalidJSON
 	}

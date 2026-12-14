@@ -24,11 +24,7 @@ func FuzzRedirectHelpers(f *testing.F) {
 	}
 
 	f.Fuzz(func(t *testing.T, raw string) {
-		resp, err := laravelpolar.RedirectCheckout(&polar.CheckoutSession{
-			ID:     "checkout-example",
-			Status: "open",
-			URL:    raw,
-		})
+		resp, err := laravelpolar.RedirectCheckout(polar.NewCheckoutSession("checkout-example", "open", raw))
 		if err == nil {
 			if resp.Status != http.StatusSeeOther {
 				t.Fatalf("status = %d, want 303", resp.Status)
@@ -42,12 +38,7 @@ func FuzzRedirectHelpers(f *testing.F) {
 			}
 		}
 
-		resp, err = laravelpolar.RedirectCustomerSession(&polar.CustomerSession{
-			ID:                "session-example",
-			Token:             "example-token",
-			CustomerID:        "customer-example",
-			CustomerPortalURL: raw,
-		})
+		resp, err = laravelpolar.RedirectCustomerSession(polar.NewCustomerSession("session-example", "customer-example", "example-token", raw))
 		if err == nil {
 			if resp.Status != http.StatusSeeOther || resp.Header.Get("Cache-Control") != "no-store" {
 				t.Fatalf("unexpected portal redirect response: %+v", resp)

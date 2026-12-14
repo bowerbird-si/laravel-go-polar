@@ -54,7 +54,7 @@ fmt.Println(*subscription.Tier)
 
 [[example]]
 title = "Wire Laravel for Go checkout and webhook routes"
-text = "Attach `laravelpolar.New(verifier)` to the webhook endpoint and return non-cacheable checkout redirects with `RedirectCheckout`."
+text = "Mount webhooks on `Routes.Bare` with `laravelpolar.New(verifier)`, and protect checkout routes on `Routes.Web` with your authentication middleware."
 lang = "go"
 code = """
 opts := laravel.Options{
@@ -76,7 +76,8 @@ opts := laravel.Options{
 				_, _ = id, event
 				return web.NoContent()
 			}).Middleware(laravelpolar.New(verifier))
-
+		},
+		Web: func(route *routing.Router, _ *config.Config) {
 			route.Post("/checkout", func(r *web.Request) *web.Response {
 				session, err := client.CreateCheckoutSession(r.Context(), checkoutReq)
 				if err != nil {
@@ -87,7 +88,7 @@ opts := laravel.Options{
 					return web.NoContent().WithStatus(http.StatusBadGateway)
 				}
 				return resp
-			})
+			}).Middleware(requireAuth)
 		},
 	},
 }

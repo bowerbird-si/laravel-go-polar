@@ -8,4 +8,12 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ### Added
 
-- The package scaffold.
+- Framework-free `polar` package (`github.com/bowerbird-si/laravel-go-polar`):
+  - `Client` for Polar checkout sessions (`POST /v1/checkouts/`) and customer portal sessions (`POST /v1/customer-sessions/`) over Production or Sandbox with HTTP redirects disabled, incremental bounded response reads (1 MiB default), HTTPS base-URL validation, loopback-only proxy-bypass test mode, and closure-backed credential redaction.
+  - `CreateCheckoutRequest`, `CheckoutSession`, `CreateCustomerSessionRequest`, `CustomerSession`, and `MetadataValue` with strict RFC 8259 JSON decoding, duplicate-key and unpaired-surrogate rejection, and HTTPS `RedirectURL()` validation.
+  - `WebhookVerifier` built on `github.com/bowerbird-si/laravel-go-webhooks` v0.1.0 supporting Standard Webhooks `whsec_<base64>` secrets and explicit legacy UTF-8 Polar secrets, verifying raw bytes before JSON decoding in `VerifyAndParse`.
+  - `ProductTierMap` and `SubscriptionStatus` for configurable product-to-tier mapping, inactive tier precedence, and external customer ID extraction.
+- Laravel for Go v0.3 adapter (`github.com/bowerbird-si/laravel-go-polar/laravelpolar`):
+  - `VerifyWebhook` route middleware and `VerifiedID(ctx)` helper with bounded body reading, fail-closed configuration checks, and injectable test clock (`WithClock`).
+  - `RedirectCheckout` and `RedirectCustomerSession` helpers returning non-cacheable HTTPS `303 See Other` (`Cache-Control: no-store`) responses.
+- User documentation (`docs/`), specification (`design/SPEC.md`), threat model (`design/threat-model.md`), and five Go fuzz targets with committed synthetic corpora.

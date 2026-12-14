@@ -84,6 +84,13 @@ func TestVerifiesExplicitLegacyKeyAndExposesStandardVerifier(t *testing.T) {
 	if err := verifier.StandardVerifier().Verify(testID, testStamp, wantSig, []byte(testBody), testNow); err != nil {
 		t.Fatalf("StandardVerifier().Verify: %v", err)
 	}
+
+	// Mutating the returned copy must not affect verifier.
+	snapshot := verifier.StandardVerifier()
+	*snapshot = webhooks.Verifier{}
+	if err := verifier.Verify(testID, testStamp, wantSig, []byte(testBody), testNow); err != nil {
+		t.Fatalf("mutating StandardVerifier() copy broke verifier: %v", err)
+	}
 }
 
 func TestRequiresStrictStandardEncodingAndRedactsSecrets(t *testing.T) {
@@ -96,6 +103,9 @@ func TestRequiresStrictStandardEncodingAndRedactsSecrets(t *testing.T) {
 	if _, err := polar.NewWebhookVerifierFromLegacyUTF8Secret(""); !errors.Is(err, polar.ErrWebhook) {
 		t.Errorf("empty legacy secret err = %v, want ErrWebhook", err)
 	}
+	if _, err := polar.NewWebhookVerifierFromLegacyUTF8Secret("\xff"); !errors.Is(err, polar.ErrWebhook) {
+		t.Errorf("invalid UTF-8 legacy secret err = %v, want ErrWebhook", err)
+	}
 
 	legacy, err := polar.NewWebhookVerifierFromLegacyUTF8Secret(testLegacy)
 	if err != nil {
@@ -107,8 +117,10 @@ func TestRequiresStrictStandardEncodingAndRedactsSecrets(t *testing.T) {
 	}
 	assertRedacted(t, "legacy verifier pointer", legacy, testLegacy)
 	assertRedacted(t, "legacy verifier value", *legacy, testLegacy)
+	assertRedacted(t, "legacy verifier nested unexported", struct{ inner polar.WebhookVerifier }{inner: *legacy}, testLegacy)
 	assertRedacted(t, "standard verifier pointer", standard, testSecret, "example-key")
 	assertRedacted(t, "standard verifier value", *standard, testSecret, "example-key")
+	assertRedacted(t, "standard verifier nested unexported", struct{ inner polar.WebhookVerifier }{inner: *standard}, testSecret, "example-key")
 }
 
 func TestVerifiesBeforeParsingEvenWhenJSONIsInvalid(t *testing.T) {
@@ -477,5 +489,50 @@ func TestRustGoldenCorpusCompatibility(t *testing.T) {
 	}
 	if _, err := polar.ParseWebhookEvent([]byte(`{"type":"example.future","timestamp":"2026-01-01T00:00:00Z","data":[null,42,false]}`)); err != nil {
 		t.Errorf("unknown event with array data failed: %v", err)
+	}
+
+	// Duplicate JSON members (literal and Unicode-escaped) are rejected.
+	duplicateInputs := [][]byte{
+		[]byte(`{"type":"checkout.created","type":"subscription.active","data":{"id":"sub-1"}}`),
+		[]byte(`{"\u0074ype":"checkout.created","type":"subscription.active","data":{"id":"sub-1"}}`),
+		[]byte(`{"type":"subscription.active","data":{"id":"sub-1"},"data":{"id":"sub-2"}}`),
+	}
+	for _, raw := range duplicateInputs {
+		if _, err := polar.ParseWebhookEvent(raw); !errors.Is(err, polar.ErrInvalidJSON) {
+			t.Errorf("duplicate envelope %s err = %v, want ErrInvalidJSON", raw, err)
+		}
+	}
+	dupSub := mustEvent(t, "subscription.active", json.RawMessage(`{"id":"sub-1","id":"sub-2"}`))
+	if _, err := dupSub.AsSubscription(); !errors.Is(err, polar.ErrInvalidJSON) {
+		t.Errorf("duplicate subscription field err = %v, want ErrInvalidJSON", err)
+	}
+	if err := json.Unmarshal([]byte(`{"id":"c","id":"c2","status":"open","url":"https://example.test/c"}`), &checkout); !errors.Is(err, polar.ErrInvalidJSON) {
+		t.Errorf("duplicate checkout field err = %v, want ErrInvalidJSON", err)
+	}
+	if err := json.Unmarshal([]byte(`{"id":"s","token":"t","token":"t2","customer_id":"c","customer_portal_url":"https://example.test/p"}`), &portal); !errors.Is(err, polar.ErrInvalidJSON) {
+		t.Errorf("duplicate portal field err = %v, want ErrInvalidJSON", err)
+	}
+
+	// Non-JSON Unicode whitespace and unpaired UTF-16 surrogates are rejected.
+	if _, err := polar.ParseWebhookEvent([]byte("\u00a0" + `{"type":"checkout.created","data":{}}`)); !errors.Is(err, polar.ErrInvalidJSON) {
+		t.Errorf("NBSP leading whitespace err = %v, want ErrInvalidJSON", err)
+	}
+	for _, raw := range []string{
+		`{"type":"checkout.created","data":{"id":"\uD800"}}`,
+		`{"type":"checkout.created","data":{"id":"\uDC00"}}`,
+		`{"type":"checkout.created","data":{"id":"\uD83D\u0041"}}`,
+	} {
+		if _, err := polar.ParseWebhookEvent([]byte(raw)); !errors.Is(err, polar.ErrInvalidJSON) {
+			t.Errorf("unpaired surrogate %s err = %v, want ErrInvalidJSON", raw, err)
+		}
+	}
+	// Valid surrogate pairs and literal escaped backslashes remain accepted.
+	for _, raw := range []string{
+		`{"type":"checkout.created","data":{"id":"\uD83D\uDE00"}}`,
+		`{"type":"checkout.created","data":{"id":"\\uD800"}}`,
+	} {
+		if _, err := polar.ParseWebhookEvent([]byte(raw)); err != nil {
+			t.Errorf("valid escape %s rejected: %v", raw, err)
+		}
 	}
 }

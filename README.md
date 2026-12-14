@@ -72,7 +72,7 @@ Read [Getting started](docs/getting-started.md), the [cookbook](docs/cookbook.md
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-33 tests · 4 fuzz targets (counted by `kit readme`)
+34 tests · 5 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

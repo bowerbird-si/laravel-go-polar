@@ -47,6 +47,12 @@ func TestCreatesCheckoutWithHeadersAndAllRequestFields(t *testing.T) {
 		if got := r.Header.Get("Authorization"); got != "Bearer "+testToken {
 			t.Errorf("Authorization = %q, want Bearer %s", got, testToken)
 		}
+		if got := r.Header.Get("Content-Type"); got != "application/json" {
+			t.Errorf("Content-Type = %q, want application/json", got)
+		}
+		if got := r.Header.Get("Accept"); got != "application/json" {
+			t.Errorf("Accept = %q, want application/json", got)
+		}
 		if got := r.Header.Get("Polar-Version"); got != "2026-01-01" {
 			t.Errorf("Polar-Version = %q, want 2026-01-01", got)
 		}
@@ -114,11 +120,14 @@ func TestCreatesCheckoutWithHeadersAndAllRequestFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateCheckoutSession: %v", err)
 	}
+	if checkout.URL() != "https://example.test/checkout" {
+		t.Errorf("URL() = %q, want https://example.test/checkout", checkout.URL())
+	}
 	if checkout.Amount == nil || *checkout.Amount != 2000 {
 		t.Errorf("Amount = %v, want 2000", checkout.Amount)
 	}
-	if checkout.ClientSecret == nil || *checkout.ClientSecret != "example-checkout-secret" {
-		t.Errorf("ClientSecret = %v, want example-checkout-secret", checkout.ClientSecret)
+	if secret, ok := checkout.ClientSecret(); !ok || secret != "example-checkout-secret" {
+		t.Errorf("ClientSecret() = (%q, %v), want (example-checkout-secret, true)", secret, ok)
 	}
 	if checkout.Currency == nil || *checkout.Currency != "usd" {
 		t.Errorf("Currency = %v, want usd", checkout.Currency)
@@ -176,6 +185,12 @@ func TestCreatesCustomerSessionWithEitherIdentifier(t *testing.T) {
 		if session.CustomerID != "customer-example" {
 			t.Errorf("CustomerID = %q, want customer-example", session.CustomerID)
 		}
+		if session.Token() != "example-session-token" {
+			t.Errorf("Token() = %q, want example-session-token", session.Token())
+		}
+		if session.CustomerPortalURL() != "https://example.test/portal" {
+			t.Errorf("CustomerPortalURL() = %q, want https://example.test/portal", session.CustomerPortalURL())
+		}
 		if session.ExpiresAt != nil {
 			t.Errorf("ExpiresAt = %v, want nil", session.ExpiresAt)
 		}
@@ -228,7 +243,7 @@ func TestRejectsInvalidRequestsBeforeConnecting(t *testing.T) {
 	}
 }
 
-func TestRedirectDoesNotContactSecondOrigin(t *testing.T) {
+func TestRedirectDoesNotContactSecondOriginAndPreservesMalformedRedirectStatus(t *testing.T) {
 	var hits atomic.Int64
 	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
@@ -237,12 +252,19 @@ func TestRedirectDoesNotContactSecondOrigin(t *testing.T) {
 	defer receiver.Close()
 
 	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == testCustomerPath {
+			// Malformed Location header must still report *APIStatusError, never ErrTransport.
+			w.Header().Set("Location", "http://[::1]:badport")
+			w.WriteHeader(http.StatusFound)
+			return
+		}
 		w.Header().Set("Location", receiver.URL+"/receive")
 		w.WriteHeader(http.StatusTemporaryRedirect)
 	}))
 	defer redirect.Close()
 
-	_, err := newMockClient(t, redirect.URL).CreateCheckoutSession(
+	client := newMockClient(t, redirect.URL)
+	_, err := client.CreateCheckoutSession(
 		context.Background(),
 		polar.NewSingleProductCheckoutRequest("product-example"),
 	)
@@ -255,6 +277,41 @@ func TestRedirectDoesNotContactSecondOrigin(t *testing.T) {
 	}
 	if hits.Load() != 0 {
 		t.Errorf("redirect target hits = %d, want 0", hits.Load())
+	}
+
+	_, err = client.CreateCustomerSession(
+		context.Background(),
+		polar.NewCustomerSessionRequestForCustomerID("customer-example"),
+	)
+	if !errors.As(err, &statusErr) || statusErr.Status != http.StatusFound {
+		t.Fatalf("malformed Location redirect err = %v, want APIStatusError{Status: 302}", err)
+	}
+}
+
+func TestContextCancellationAndTimeoutReturnTransportError(t *testing.T) {
+	block := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-block:
+		case <-r.Context().Done():
+		}
+	}))
+	defer func() {
+		close(block)
+		srv.Close()
+	}()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := newMockClient(t, srv.URL).CreateCheckoutSession(ctx, polar.NewSingleProductCheckoutRequest("p"))
+	if !errors.Is(err, polar.ErrTransport) {
+		t.Errorf("canceled ctx err = %v, want ErrTransport", err)
+	}
+
+	shortClient := newMockClient(t, srv.URL, polar.WithTimeout(50*time.Millisecond))
+	_, err = shortClient.CreateCheckoutSession(context.Background(), polar.NewSingleProductCheckoutRequest("p"))
+	if !errors.Is(err, polar.ErrTransport) {
+		t.Errorf("timeout err = %v, want ErrTransport", err)
 	}
 }
 
@@ -395,8 +452,11 @@ func TestDistinguishesHTTPErrorsAndMalformedJSONWithoutExposingBodies(t *testing
 	}
 }
 
-func TestRejectsBlankTokensControlsInvalidVersionsAndNonPositiveCaps(t *testing.T) {
-	for _, token := range []string{"", " \u2003", "token\x00", "token\r", "token\n", "token\x7f", "tokén"} {
+func TestRejectsBlankTokensSpacesControlsInvalidVersionsAndNonPositiveCaps(t *testing.T) {
+	for _, token := range []string{
+		"", " \u2003", " token", "token ", "tok en",
+		"token\x00", "token\r", "token\n", "token\x7f", "tokén",
+	} {
 		if _, err := polar.NewClient(token); !errors.Is(err, polar.ErrInvalidAccessToken) {
 			t.Errorf("token %q: err = %v, want ErrInvalidAccessToken", token, err)
 		}
@@ -472,52 +532,75 @@ func TestValidatesRawBaseURLAndLoopbackHosts(t *testing.T) {
 	}
 }
 
-func TestCredentialFieldsAreOmittedFromFormattingAndLogs(t *testing.T) {
+func TestCredentialFieldsAreOmittedFromDirectNestedDiagnosticAndJSONLogs(t *testing.T) {
 	client, err := polar.NewClient(testToken)
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
 	assertRedacted(t, "Client pointer", client, testToken)
 	assertRedacted(t, "Client value", *client, testToken)
+	assertRedacted(t, "Client nested unexported", struct{ inner polar.Client }{inner: *client}, testToken)
+	assertRedacted(t, "Client nested exported", struct{ Client *polar.Client }{Client: client}, testToken)
+
+	const (
+		checkoutURLMarker    = "example-checkout-url-marker"
+		checkoutSecretMarker = "example-checkout-secret-marker"
+		portalTokenMarker    = "example-portal-token-marker"
+		portalURLMarker      = "example-portal-url-marker"
+	)
 
 	var checkout polar.CheckoutSession
 	if err := json.Unmarshal([]byte(`{
 		"id":"checkout-example",
-		"url":"https://example.test/example-checkout-secret",
+		"url":"https://example.test/`+checkoutURLMarker+`",
 		"status":"open",
-		"client_secret":"example-checkout-secret"
+		"client_secret":"`+checkoutSecretMarker+`"
 	}`), &checkout); err != nil {
 		t.Fatalf("Unmarshal CheckoutSession: %v", err)
 	}
-	assertRedacted(t, "CheckoutSession pointer", &checkout, "example-checkout-secret")
-	assertRedacted(t, "CheckoutSession value", checkout, "example-checkout-secret")
+	assertRedacted(t, "CheckoutSession pointer", &checkout, checkoutURLMarker, checkoutSecretMarker)
+	assertRedacted(t, "CheckoutSession value", checkout, checkoutURLMarker, checkoutSecretMarker)
+	assertRedacted(t, "CheckoutSession nested unexported", struct{ inner polar.CheckoutSession }{inner: checkout}, checkoutURLMarker, checkoutSecretMarker)
+	assertRedacted(t, "CheckoutSession nested exported", struct{ Session polar.CheckoutSession }{Session: checkout}, checkoutURLMarker, checkoutSecretMarker)
+	assertRedacted(t, "CheckoutSession slice", []polar.CheckoutSession{checkout}, checkoutURLMarker, checkoutSecretMarker)
+	assertRedacted(t, "CheckoutSession map", map[string]any{"session": checkout}, checkoutURLMarker, checkoutSecretMarker)
 
 	var customer polar.CustomerSession
 	if err := json.Unmarshal([]byte(`{
 		"id":"session-example",
-		"token":"example-session-token",
+		"token":"`+portalTokenMarker+`",
 		"customer_id":"customer-example",
-		"customer_portal_url":"https://example.test/example-portal-secret"
+		"customer_portal_url":"https://example.test/`+portalURLMarker+`"
 	}`), &customer); err != nil {
 		t.Fatalf("Unmarshal CustomerSession: %v", err)
 	}
-	assertRedacted(t, "CustomerSession pointer", &customer, "example-session-token", "example-portal-secret")
-	assertRedacted(t, "CustomerSession value", customer, "example-session-token", "example-portal-secret")
+	assertRedacted(t, "CustomerSession pointer", &customer, portalTokenMarker, portalURLMarker)
+	assertRedacted(t, "CustomerSession value", customer, portalTokenMarker, portalURLMarker)
+	assertRedacted(t, "CustomerSession nested unexported", struct{ inner polar.CustomerSession }{inner: customer}, portalTokenMarker, portalURLMarker)
+	assertRedacted(t, "CustomerSession nested exported", struct{ Session polar.CustomerSession }{Session: customer}, portalTokenMarker, portalURLMarker)
+	assertRedacted(t, "CustomerSession slice", []polar.CustomerSession{customer}, portalTokenMarker, portalURLMarker)
+	assertRedacted(t, "CustomerSession map", map[string]any{"session": customer}, portalTokenMarker, portalURLMarker)
 }
 
 func assertRedacted(t *testing.T, label string, v any, secrets ...string) {
 	t.Helper()
-	var buf bytes.Buffer
-	logger := slog.New(slog.NewJSONHandler(&buf, nil))
-	logger.Info("check", "value", v)
+	var jsonBuf bytes.Buffer
+	slog.New(slog.NewJSONHandler(&jsonBuf, nil)).Info("check", "value", v)
+	var textBuf bytes.Buffer
+	slog.New(slog.NewTextHandler(&textBuf, nil)).Info("check", "value", v)
 
+	marshaled, _ := json.Marshal(v)
 	outputs := []string{
 		fmt.Sprintf("%v", v),
 		fmt.Sprintf("%+v", v),
 		fmt.Sprintf("%#v", v),
 		fmt.Sprintf("%s", v),
 		fmt.Sprintf("%q", v),
-		buf.String(),
+		fmt.Sprintf("%x", v),
+		fmt.Sprintf("%p", v),
+		string(marshaled),
+		jsonBuf.String(),
+		textBuf.String(),
 	}
 	for _, secret := range secrets {
 		for _, out := range outputs {
@@ -530,8 +613,8 @@ func assertRedacted(t *testing.T, label string, v any, secrets ...string) {
 
 func TestRedirectURLValidation(t *testing.T) {
 	validURL := "https://example.test/checkout?session=example"
-	checkout := polar.CheckoutSession{ID: "checkout-example", Status: "open", URL: validURL}
-	customer := polar.CustomerSession{ID: "session-example", Token: "t", CustomerID: "c", CustomerPortalURL: validURL}
+	checkout := polar.NewCheckoutSession("checkout-example", "open", validURL)
+	customer := polar.NewCustomerSession("session-example", "c", "t", validURL)
 
 	if got, err := checkout.RedirectURL(); err != nil || got != validURL {
 		t.Errorf("CheckoutSession.RedirectURL() = (%q, %v), want (%q, nil)", got, err, validURL)
@@ -549,13 +632,13 @@ func TestRedirectURLValidation(t *testing.T) {
 		"https://example.test/\r\n",
 	}
 	for _, raw := range unsafeURLs {
-		c := polar.CheckoutSession{ID: "c", Status: "open", URL: raw}
+		c := polar.NewCheckoutSession("c", "open", raw)
 		_, err := c.RedirectURL()
 		var fieldErr *polar.FieldError
 		if !errors.As(err, &fieldErr) || !errors.Is(err, polar.ErrInvalidURL) || fieldErr.Field != "url" {
 			t.Errorf("checkout RedirectURL(%q) = %v, want FieldError{url}", raw, err)
 		}
-		p := polar.CustomerSession{ID: "p", Token: "t", CustomerID: "c", CustomerPortalURL: raw}
+		p := polar.NewCustomerSession("p", "c", "t", raw)
 		_, err = p.RedirectURL()
 		if !errors.As(err, &fieldErr) || !errors.Is(err, polar.ErrInvalidURL) || fieldErr.Field != "customer_portal_url" {
 			t.Errorf("customer RedirectURL(%q) = %v, want FieldError{customer_portal_url}", raw, err)

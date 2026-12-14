@@ -8,10 +8,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 )
 
@@ -57,23 +57,21 @@ func (e Environment) baseURL() (string, error) {
 	}
 }
 
-type accessTokenSecret struct {
-	header string
-}
-
 // Client is a reusable, concurrency-safe HTTP client for Polar checkout and
 // customer portal sessions.
 //
-// HTTP redirects are disabled so Authorization: Bearer credentials are never
-// forwarded to another origin. Successful response bodies are read
-// incrementally up to the configured byte cap. Secret token material is stored
-// behind an unexported pointer and omitted from [Client.String],
-// [Client.GoString], [Client.Format], and [Client.LogValue] for both values and
-// pointers.
+// Requests execute directly over an [http.Transport] without automatic redirect
+// following so Authorization: Bearer credentials are never forwarded to another
+// origin and every 3xx response (even with a malformed Location header) returns
+// [*APIStatusError]. Successful response bodies are read incrementally up to
+// the configured byte cap. Secret token material is stored behind an unexported
+// closure and omitted from [Client.String], [Client.GoString], [Client.Format],
+// and [Client.LogValue] for both direct and nested values and pointers.
 type Client struct {
-	httpClient       *http.Client
+	transport        *http.Transport
+	timeout          time.Duration
 	baseURL          *url.URL
-	secret           *accessTokenSecret
+	secret           func() string
 	apiVersion       string
 	maxResponseBytes int64
 }
@@ -150,7 +148,9 @@ func WithConnectTimeout(timeout time.Duration) ClientOption {
 }
 
 // WithMaxResponseBytes sets the inclusive byte cap for successful API response
-// bodies. The limit must be positive; the default is [DefaultMaxResponseBytes].
+// bodies. The limit must be positive, fit in Go's int slice length on the
+// current architecture, and fit within the process memory budget. The default
+// is [DefaultMaxResponseBytes] (1 MiB).
 func WithMaxResponseBytes(maxBytes int64) ClientOption {
 	return func(cfg *clientConfig) {
 		cfg.maxResponseBytes = maxBytes
@@ -187,7 +187,7 @@ func NewClient(accessToken string, opts ...ClientOption) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	if cfg.maxResponseBytes <= 0 {
+	if cfg.maxResponseBytes <= 0 || cfg.maxResponseBytes > int64(math.MaxInt) {
 		return nil, ErrInvalidResponseLimit
 	}
 	if cfg.timeout <= 0 || cfg.connectTimeout <= 0 {
@@ -226,18 +226,11 @@ func NewClient(accessToken string, opts ...ClientOption) (*Client, error) {
 		transport.DialContext = loopbackDialContext(dialer)
 	}
 
-	httpClient := &http.Client{
-		Transport: transport,
-		Timeout:   cfg.timeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-
 	return &Client{
-		httpClient:       httpClient,
+		transport:        transport,
+		timeout:          cfg.timeout,
 		baseURL:          baseURL,
-		secret:           &accessTokenSecret{header: authHeader},
+		secret:           func() string { return authHeader },
 		apiVersion:       apiVersion,
 		maxResponseBytes: cfg.maxResponseBytes,
 	}, nil
@@ -309,8 +302,8 @@ func (c *Client) CreateCustomerSession(ctx context.Context, req *CreateCustomerS
 }
 
 func (c *Client) checkReady(ctx context.Context) error {
-	if c == nil || c.httpClient == nil || c.baseURL == nil || c.secret == nil ||
-		c.secret.header == "" || c.maxResponseBytes <= 0 {
+	if c == nil || c.transport == nil || c.timeout <= 0 || c.baseURL == nil ||
+		c.secret == nil || c.secret() == "" || c.maxResponseBytes <= 0 {
 		return ErrClientSetup
 	}
 	if ctx == nil {
@@ -331,18 +324,23 @@ func (c *Client) post(ctx context.Context, path string, reqBody any, dst any) er
 	endpoint.RawQuery = ""
 	endpoint.Fragment = ""
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), bytes.NewReader(payload))
+	reqCtx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+
+	httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint.String(), bytes.NewReader(payload))
 	if err != nil {
 		return ErrClientSetup
 	}
-	httpReq.Header.Set("Authorization", c.secret.header)
+	httpReq.Header.Set("Authorization", c.secret())
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")
 	if c.apiVersion != "" {
 		httpReq.Header.Set("Polar-Version", c.apiVersion)
 	}
 
-	resp, err := c.httpClient.Do(httpReq)
+	// Execute directly over http.Transport so redirects are never followed and
+	// malformed Location headers on 3xx responses still report *APIStatusError.
+	resp, err := c.transport.RoundTrip(httpReq)
 	if err != nil {
 		return ErrTransport
 	}
@@ -389,14 +387,8 @@ func readBoundedResponse(body io.Reader, maxBytes int64) ([]byte, error) {
 }
 
 func bearerHeader(token string) (string, error) {
-	if strings.TrimSpace(token) == "" {
+	if !isVisibleASCII(token) {
 		return "", ErrInvalidAccessToken
-	}
-	for i := 0; i < len(token); i++ {
-		b := token[i]
-		if b < 0x20 || b >= 0x7f {
-			return "", ErrInvalidAccessToken
-		}
 	}
 	return "Bearer " + token, nil
 }

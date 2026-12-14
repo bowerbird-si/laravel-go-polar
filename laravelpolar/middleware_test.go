@@ -20,6 +20,7 @@ import (
 
 	"github.com/bowerbird-si/laravel-go-polar"
 	"github.com/bowerbird-si/laravel-go-polar/laravelpolar"
+	"github.com/bowerbird-si/laravel-go-webhooks"
 )
 
 const (
@@ -97,6 +98,10 @@ func signedRequest(t *testing.T, verifier *polar.WebhookVerifier, now int64, bod
 func TestAuthenticatedRouteReceivesIDAndUnchangedBody(t *testing.T) {
 	fixed := time.Unix(1_750_000_000, 0)
 	app, verifier := newTestReceiver(t, fixed, int64(len(testWebhookBody)))
+
+	// Mutating a StandardVerifier() snapshot must not affect the mounted middleware.
+	snapshot := verifier.StandardVerifier()
+	*snapshot = webhooks.Verifier{}
 
 	rec := httptest.NewRecorder()
 	app.ServeHTTP(rec, signedRequest(t, verifier, fixed.Unix(), testWebhookBody, testWebhookBody))
@@ -192,13 +197,8 @@ func TestMiddlewareFailsClosedOnMisconfigurationAndRedactsSecrets(t *testing.T) 
 
 func TestCheckoutAndPortalRedirectToHTTPSWithoutCaching(t *testing.T) {
 	target := "https://example.test/checkout?session=example"
-	checkout := &polar.CheckoutSession{ID: "checkout-example", Status: "open", URL: target}
-	customer := &polar.CustomerSession{
-		ID:                "session-example",
-		Token:             "example-session-token",
-		CustomerID:        "customer-example",
-		CustomerPortalURL: target,
-	}
+	checkout := polar.NewCheckoutSession("checkout-example", "open", target)
+	customer := polar.NewCustomerSession("session-example", "customer-example", "example-session-token", target)
 
 	r1, err := laravelpolar.RedirectCheckout(checkout)
 	if err != nil {
@@ -269,14 +269,12 @@ func TestRedirectsRejectUnsafeURLsAndNilSessions(t *testing.T) {
 		"https://user@example.test/",
 		"https://example.test/\r\n",
 	} {
-		_, err := laravelpolar.RedirectCheckout(&polar.CheckoutSession{ID: "c", Status: "open", URL: raw})
+		_, err := laravelpolar.RedirectCheckout(polar.NewCheckoutSession("c", "open", raw))
 		var fieldErr *polar.FieldError
 		if !errors.As(err, &fieldErr) || !errors.Is(err, polar.ErrInvalidURL) || fieldErr.Field != "url" {
 			t.Errorf("checkout %q: err = %v, want FieldError{url}", raw, err)
 		}
-		_, err = laravelpolar.RedirectCustomerSession(&polar.CustomerSession{
-			ID: "s", Token: "t", CustomerID: "c", CustomerPortalURL: raw,
-		})
+		_, err = laravelpolar.RedirectCustomerSession(polar.NewCustomerSession("s", "c", "t", raw))
 		if !errors.As(err, &fieldErr) || !errors.Is(err, polar.ErrInvalidURL) || fieldErr.Field != "customer_portal_url" {
 			t.Errorf("customer %q: err = %v, want FieldError{customer_portal_url}", raw, err)
 		}

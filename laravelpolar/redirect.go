@@ -11,7 +11,7 @@ import (
 // RedirectCheckout returns a non-cacheable 303 See Other redirect response to
 // the checkout session's HTTPS URL.
 //
-// It validates that session is non-nil and that session.URL is an https:// URL
+// It validates that session is non-nil and that session.URL() is an https:// URL
 // without userinfo, control characters, whitespace, or backslashes, returning
 // [polar.ErrInvalidURL] otherwise.
 func RedirectCheckout(session *polar.CheckoutSession) (*web.Response, error) {
@@ -25,7 +25,7 @@ func RedirectCheckout(session *polar.CheckoutSession) (*web.Response, error) {
 // RedirectCustomerSession returns a non-cacheable 303 See Other redirect
 // response to the customer portal session's HTTPS URL.
 //
-// It validates that session is non-nil and that session.CustomerPortalURL is an
+// It validates that session is non-nil and that session.CustomerPortalURL() is an
 // https:// URL without userinfo, control characters, whitespace, or
 // backslashes, returning [polar.ErrInvalidURL] otherwise.
 func RedirectCustomerSession(session *polar.CustomerSession) (*web.Response, error) {
