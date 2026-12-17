@@ -9,7 +9,7 @@ toolchain go1.27.5
 
 require (
 	github.com/bowerbird-si/laravel-go-webhooks v0.1.0
-	go.laravel.com v0.3.0
+	go.laravel.com v0.4.0
 )
 
 require (

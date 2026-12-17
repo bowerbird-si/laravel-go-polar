@@ -59,7 +59,7 @@ The same code is in [`example_test.go`](example_test.go); CI compiles and runs i
 
 ## Installation and configuration
 
-Import `github.com/bowerbird-si/laravel-go-polar` for the framework-free REST client, webhook verifier, and tier mapper. Import `github.com/bowerbird-si/laravel-go-polar/laravelpolar` to attach `VerifyWebhook` route middleware and HTTPS redirect helpers in Laravel for Go v0.3.
+Import `github.com/bowerbird-si/laravel-go-polar` for the framework-free REST client, webhook verifier, and tier mapper. Import `github.com/bowerbird-si/laravel-go-polar/laravelpolar` to attach `VerifyWebhook` route middleware and HTTPS redirect helpers in Laravel for Go v0.4.
 
 Read [Getting started](docs/getting-started.md), the [cookbook](docs/cookbook.md), [differences from the Rust package](docs/differences-from-rust.md), and the [security guide](docs/security.md).
 
@@ -68,7 +68,7 @@ Read [Getting started](docs/getting-started.md), the [cookbook](docs/cookbook.md
 <!-- kit:compatibility -->
 | Module | Framework | Lowest supported | Latest tested | Go |
 | --- | --- | --- | --- | --- |
-| `github.com/bowerbird-si/laravel-go-polar` | `go.laravel.com` v0.3.0 | v0.3.0 | v0.3.0 | 1.27 |
+| `github.com/bowerbird-si/laravel-go-polar` | `go.laravel.com` v0.4.0 | v0.4.0 | v0.4.0 | 1.27 |
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->

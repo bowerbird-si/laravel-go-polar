@@ -1,10 +1,10 @@
 # Getting started
 
-Install `laravel-go-polar`, create Polar checkout and customer portal sessions, and attach verified webhook middleware in Laravel for Go v0.3.
+Install `laravel-go-polar`, create Polar checkout and customer portal sessions, and attach verified webhook middleware in Laravel for Go v0.4.
 
 ## Install
 
-Use Go 1.27 or later. The root `polar` package depends only on the Go standard library and [laravel-go-webhooks](https://oss.bowerbird.si/go-webhooks/); the `laravelpolar` subpackage integrates with Laravel for Go v0.3.
+Use Go 1.27 or later. The root `polar` package depends only on the Go standard library and [laravel-go-webhooks](https://oss.bowerbird.si/go-webhooks/); the `laravelpolar` subpackage integrates with Laravel for Go v0.4.
 
 ```shellscript
 go get github.com/bowerbird-si/laravel-go-polar

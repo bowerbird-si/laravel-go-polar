@@ -15,7 +15,7 @@ title = "Caller-configured tier mapping"
 text = "`ProductTierMap` resolves Polar subscription statuses, product-to-tier mappings, optional inactive fallback tiers, and external customer identifiers strictly from your configuration."
 
 [[feature]]
-title = "Laravel for Go v0.3 adapter"
+title = "Laravel for Go v0.4 adapter"
 text = "Attach `laravelpolar.New(verifier)` to routes for bounded-body verification and `VerifiedID(r)` extraction, and return non-cacheable HTTPS `303 See Other` redirects with `RedirectCheckout` and `RedirectCustomerSession`."
 
 [[example]]
