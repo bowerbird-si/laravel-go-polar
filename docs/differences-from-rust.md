@@ -6,7 +6,7 @@ Both packages implement the same Polar REST endpoints (`POST /v1/checkouts/` and
 
 | Area | `laravel-rust-polar` (Rust) | `laravel-go-polar` (Go) |
 | --- | --- | --- |
-| Package split | Single crate with default `laravel` Cargo feature (`--no-default-features` for core only) | Framework-free root package `polar` (Go stdlib + `laravel-go-webhooks`) plus `laravelpolar` subpackage for Laravel for Go v0.3 |
+| Package split | Single crate with default `laravel` Cargo feature (`--no-default-features` for core only) | Framework-free root package `polar` (Go stdlib + `laravel-go-webhooks`) plus `laravelpolar` subpackage for Laravel for Go v0.7 |
 | Client construction | `PolarClient::new`, `PolarClient::sandbox`, `PolarClient::builder(token).with_*().build()` | `polar.NewClient(token, opts...)` and `polar.NewSandboxClient(token, opts...)` using functional `ClientOption` values |
 | Cancellation and timeouts | Async futures (`async fn`) cancelled by dropping the future | Synchronous methods taking `context.Context` (`CreateCheckoutSession(ctx, req)`, `CreateCustomerSession(ctx, req)`); non-positive timeouts rejected with `ErrClientSetup` |
 | Error representation | Non-exhaustive `PolarError` enum | Sentinel errors (`ErrInvalidAccessToken`, `ErrAPIStatus`, `ErrResponseTooLarge`, `ErrWebhook`, etc.) matched with `errors.Is`, plus `*FieldError`, `*APIStatusError`, and `*ResponseTooLargeError` for `errors.As`; webhook errors wrap both `polar.ErrWebhook` and `webhooks.Err*` |

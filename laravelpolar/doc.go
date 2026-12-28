@@ -1,5 +1,5 @@
 // Package laravelpolar integrates [github.com/bowerbird-si/laravel-go-polar]
-// with Laravel for Go v0.3.
+// with Laravel for Go v0.7.
 //
 // It provides [VerifyWebhook] route middleware built on
 // [github.com/bowerbird-si/laravel-go-webhooks/laravelwebhooks], [VerifiedID]

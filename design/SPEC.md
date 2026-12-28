@@ -4,12 +4,12 @@ The authority on what `laravel-go-polar` does. Change it in the same pull reques
 
 ## Purpose
 
-`laravel-go-polar` provides a hardened Polar.sh REST client for checkout sessions and customer portal sessions, Standard Webhooks signature verification (and explicit legacy UTF-8 Polar secrets), configurable product-to-tier subscription mapping, and Laravel for Go v0.3 route middleware and redirect helpers.
+`laravel-go-polar` provides a hardened Polar.sh REST client for checkout sessions and customer portal sessions, Standard Webhooks signature verification (and explicit legacy UTF-8 Polar secrets), configurable product-to-tier subscription mapping, and Laravel for Go v0.7 route middleware and redirect helpers.
 
 It is split into two packages in one Go module:
 
-- `github.com/bowerbird-si/laravel-go-polar` (`package polar`): framework-free core depending only on the Go standard library and `github.com/bowerbird-si/laravel-go-webhooks` v0.1.0 (which itself uses only the Go standard library at its root). Builds cleanly on 32-bit `GOARCH=386`.
-- `github.com/bowerbird-si/laravel-go-polar/laravelpolar` (`package laravelpolar`): Laravel for Go v0.3 integration adding `VerifyWebhook` route middleware, `VerifiedID(ctx)`, and non-cacheable HTTPS `303 See Other` redirect helpers.
+- `github.com/bowerbird-si/laravel-go-polar` (`package polar`): framework-free core depending only on the Go standard library and `github.com/bowerbird-si/laravel-go-webhooks` v0.3.0 (which itself uses only the Go standard library at its root). Builds cleanly on 32-bit `GOARCH=386`.
+- `github.com/bowerbird-si/laravel-go-polar/laravelpolar` (`package laravelpolar`): Laravel for Go v0.7 integration adding `VerifyWebhook` route middleware, `VerifiedID(ctx)`, and non-cacheable HTTPS `303 See Other` redirect helpers.
 
 ## Public API
 
@@ -73,4 +73,4 @@ It is split into two packages in one Go module:
 ## Borrowed behaviour
 
 - Mirrors the contract of `bowerbird-si/laravel-rust-polar` v0.1.0 with idiomatic Go types and error sentinels (documented in `docs/differences-from-rust.md`).
-- Delegates Standard Webhooks v1 HMAC-SHA256 verification and Laravel route middleware framing to `github.com/bowerbird-si/laravel-go-webhooks` v0.1.0, following the [Standard Webhooks specification](https://github.com/standard-webhooks/standard-webhooks).
+- Delegates Standard Webhooks v1 HMAC-SHA256 verification and Laravel route middleware framing to `github.com/bowerbird-si/laravel-go-webhooks` v0.3.0, following the [Standard Webhooks specification](https://github.com/standard-webhooks/standard-webhooks).
